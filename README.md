@@ -11,6 +11,10 @@ It opens a custom GTK window with:
 - search
 - copy/type modes
 
+## Screenshot
+
+<img src="docs/screenshots/hyprmojis-main.png" alt="Hyprmojis emoji picker window" width="390">
+
 ## Requirements
 
 - Python 3

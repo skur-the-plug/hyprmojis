@@ -84,6 +84,7 @@ class EmojiPicker(Gtk.Application):
         self.window.add_controller(key_controller)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root.add_css_class("emoji-picker-window")
         self.window.set_child(root)
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -112,9 +113,11 @@ class EmojiPicker(Gtk.Application):
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_vexpand(True)
+        self.scroller.add_css_class("emoji-scroller")
         self.grid_stack.append(self.scroller)
 
         self.flow = Gtk.FlowBox()
+        self.flow.add_css_class("emoji-flow")
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
         self.flow.set_max_children_per_line(6)
         self.flow.set_min_children_per_line(6)
@@ -274,7 +277,7 @@ class EmojiPicker(Gtk.Application):
     def install_css(self):
         css = b"""
         .emoji-picker-window {
-          background: #11151b;
+          background-color: #11151b;
           color: #edf3f8;
         }
         .emoji-header {
@@ -297,7 +300,11 @@ class EmojiPicker(Gtk.Application):
           background: #b3343f;
         }
         .emoji-grid-zone {
-          background: #11151b;
+          background-color: #11151b;
+        }
+        .emoji-scroller,
+        .emoji-flow {
+          background-color: #11151b;
         }
         .emoji-search {
           margin: 0 12px 6px;
