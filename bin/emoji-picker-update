@@ -1,0 +1,51 @@
+#!/usr/bin/env sh
+set -eu
+
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/emoji-picker"
+emoji_file="$data_dir/emoji.tsv"
+extra_file="$data_dir/emoji-extra.tsv"
+source_url="${1:-https://unicode.org/Public/emoji/latest/emoji-test.txt}"
+
+mkdir -p "$data_dir"
+tmp=$(mktemp)
+out=$(mktemp)
+trap 'rm -f "$tmp" "$out"' EXIT HUP INT TERM
+
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL "$source_url" -o "$tmp"
+elif command -v wget >/dev/null 2>&1; then
+  wget -qO "$tmp" "$source_url"
+else
+  printf '%s\n' 'emoji-picker-update requires curl or wget.' >&2
+  exit 1
+fi
+
+awk -F ';' '
+  BEGIN {
+    print "# emoji\tcategory\tname\taliases"
+    group = "Emoji"
+  }
+  /^# group:/ {
+    group = $0
+    sub(/^# group:[[:space:]]*/, "", group)
+    next
+  }
+  /^[^#]*;[[:space:]]*fully-qualified[[:space:]]*#/ {
+    meta = $2
+    sub(/^[^#]*#[[:space:]]*/, "", meta)
+    emoji = meta
+    sub(/[[:space:]].*$/, "", emoji)
+    name = meta
+    sub(/^[^[:space:]]+[[:space:]]+E[0-9.]+[[:space:]]+/, "", name)
+    aliases = name
+    gsub(/[-_]/, " ", aliases)
+    print emoji "\t" group "\t" name "\t" aliases
+  }
+' "$tmp" > "$out"
+
+if [ -r "$extra_file" ]; then
+  awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print }' "$extra_file" >> "$out"
+fi
+
+mv "$out" "$emoji_file"
+printf 'Updated %s from %s\n' "$emoji_file" "$source_url"

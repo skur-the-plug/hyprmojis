@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gtk
+
+
+@dataclass
+class Entry:
+    value: str
+    category: str
+    name: str
+    aliases: str
+
+
+CATEGORY_ICONS = {
+    "Search": "🔍",
+    "Recent": "🕘",
+    "Popular": "⭐",
+    "All": "🔎",
+    "Smileys": "😀",
+    "Smileys & Emotion": "😀",
+    "People": "🧑",
+    "People & Body": "🧑",
+    "Activities": "🎈",
+    "Food": "🍕",
+    "Food & Drink": "🍕",
+    "Travel & Places": "🚗",
+    "Places": "🚗",
+    "Animals & Nature": "🌱",
+    "Nature": "🌱",
+    "Objects": "💻",
+    "Symbols": "♡",
+    "Flags": "🏳️",
+    "Arrows": "→",
+    "Marks": "✓",
+    "Math": "±",
+    "Kaomoji": "¯",
+}
+
+POPULAR_VALUES = [
+    "😂", "🤣", "😊", "😍", "🥰", "😎", "🤔", "😭",
+    "👍", "🙏", "👏", "🔥", "✨", "❤️", "💯", "✅",
+    "❌", "⚠️", "🎉", "🚀", "💻", "☕", "🍕", "👀",
+]
+
+EXTRA_ALIASES = {
+    "💯": "100 hundred perfect score points",
+}
+
+
+class EmojiPicker(Gtk.Application):
+    def __init__(self, mode: str, data_file: Path, recent_file: Path):
+        super().__init__(application_id=None)
+        self.mode = mode
+        self.data_file = data_file
+        self.recent_file = recent_file
+        self.entries = self.load_entries()
+        self.recent_values = self.load_recent_values()
+        self.selected = None
+        self.current_category = "Smileys & Emotion"
+        if not any(item.category == self.current_category for item in self.entries):
+            self.current_category = self.entries[0].category if self.entries else "All"
+        self.search_text = ""
+
+    def do_activate(self):
+        self.window = Gtk.ApplicationWindow(application=self)
+        self.window.set_title("Emoji Picker")
+        self.window.set_default_size(390, 520)
+        self.window.set_resizable(False)
+        self.window.set_decorated(False)
+        self.window.add_css_class("emoji-picker-window")
+        key_controller = Gtk.EventControllerKey()
+        key_controller.connect("key-pressed", self.on_key_pressed)
+        self.window.add_controller(key_controller)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.window.set_child(root)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        header.add_css_class("emoji-header")
+        root.append(header)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        header.append(spacer)
+
+        close_button = Gtk.Button(label="X")
+        close_button.add_css_class("close-button")
+        close_button.connect("clicked", lambda *_: self.quit())
+        header.append(close_button)
+
+        self.grid_stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.grid_stack.add_css_class("emoji-grid-zone")
+        self.grid_stack.set_vexpand(True)
+        root.append(self.grid_stack)
+
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Search emoji")
+        self.search_entry.add_css_class("emoji-search")
+        self.search_entry.connect("search-changed", self.on_search_changed)
+
+        self.scroller = Gtk.ScrolledWindow()
+        self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.scroller.set_vexpand(True)
+        self.grid_stack.append(self.scroller)
+
+        self.flow = Gtk.FlowBox()
+        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.flow.set_max_children_per_line(6)
+        self.flow.set_min_children_per_line(6)
+        self.flow.set_row_spacing(6)
+        self.flow.set_column_spacing(6)
+        self.flow.set_margin_top(10)
+        self.flow.set_margin_bottom(10)
+        self.flow.set_margin_start(12)
+        self.flow.set_margin_end(12)
+        self.scroller.set_child(self.flow)
+
+        separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        root.append(separator)
+
+        bar_scroll = Gtk.ScrolledWindow()
+        bar_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        bar_scroll.set_min_content_height(58)
+        bar_scroll.add_css_class("category-bar-zone")
+        root.append(bar_scroll)
+
+        self.category_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.category_bar.set_margin_top(7)
+        self.category_bar.set_margin_bottom(7)
+        self.category_bar.set_margin_start(8)
+        self.category_bar.set_margin_end(8)
+        bar_scroll.set_child(self.category_bar)
+
+        self.category_buttons = {}
+        for category in self.categories():
+            button = Gtk.Button(label=CATEGORY_ICONS.get(category, "•"))
+            button.set_tooltip_text(category)
+            button.add_css_class("category-button")
+            button.connect("clicked", self.on_category_clicked, category)
+            self.category_bar.append(button)
+            self.category_buttons[category] = button
+
+        self.install_css()
+        self.render()
+        self.window.present()
+
+    def categories(self):
+        seen = set()
+        ordered = ["Search", "Recent", "Popular", "All"]
+        for item in self.entries:
+            if item.category not in seen:
+                seen.add(item.category)
+                ordered.append(item.category)
+        return ordered
+
+    def load_entries(self):
+        entries = []
+        try:
+            with self.data_file.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.rstrip("\n")
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split("\t")
+                    if len(parts) < 3:
+                        continue
+                    aliases = parts[3] if len(parts) > 3 else ""
+                    if parts[0] in EXTRA_ALIASES:
+                        aliases = f"{aliases} {EXTRA_ALIASES[parts[0]]}".strip()
+                    entries.append(Entry(parts[0], parts[1], parts[2], aliases))
+        except OSError:
+            pass
+        return entries
+
+    def load_recent_values(self):
+        try:
+            return [line.strip() for line in self.recent_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except OSError:
+            return []
+
+    def entries_for_current_view(self):
+        if self.current_category == "Recent":
+            by_value = {item.value: item for item in self.entries}
+            return [by_value[value] for value in self.recent_values if value in by_value]
+
+        if self.current_category == "Popular":
+            by_value = {item.value: item for item in self.entries}
+            return [by_value[value] for value in POPULAR_VALUES if value in by_value]
+
+        if self.current_category == "Search":
+            query = self.search_text.casefold().strip()
+            if not query:
+                return self.entries[:72]
+            return [
+                item
+                for item in self.entries
+                if query in f"{item.value} {item.name} {item.category} {item.aliases}".casefold()
+            ]
+
+        if self.current_category == "All":
+            recent = self.entries_for_recent_prefix()
+            recent_values = {item.value for item in recent}
+            return recent + [item for item in self.entries if item.value not in recent_values]
+
+        return [item for item in self.entries if item.category == self.current_category]
+
+    def entries_for_recent_prefix(self):
+        by_value = {item.value: item for item in self.entries}
+        return [by_value[value] for value in self.recent_values if value in by_value]
+
+    def render(self):
+        if self.current_category == "Search":
+            if self.search_entry.get_parent() is None:
+                self.grid_stack.prepend(self.search_entry)
+                self.search_entry.grab_focus()
+        elif self.search_entry.get_parent() is not None:
+            self.grid_stack.remove(self.search_entry)
+
+        for category, button in self.category_buttons.items():
+            if category == self.current_category:
+                button.add_css_class("selected-category")
+            else:
+                button.remove_css_class("selected-category")
+
+        while child := self.flow.get_first_child():
+            self.flow.remove(child)
+
+        for item in self.entries_for_current_view():
+            button = Gtk.Button(label=item.value)
+            button.add_css_class("emoji-cell")
+            button.set_tooltip_text(item.name)
+            button.connect("clicked", self.on_emoji_clicked, item)
+            self.flow.append(button)
+
+    def on_category_clicked(self, _button, category):
+        self.current_category = category
+        if category != "Search":
+            self.search_text = ""
+            self.search_entry.set_text("")
+        self.render()
+
+    def on_search_changed(self, entry):
+        self.search_text = entry.get_text()
+        self.render()
+
+    def on_emoji_clicked(self, _button, item):
+        self.selected = item.value
+        self.save_recent(item.value)
+        self.quit()
+
+    def on_key_pressed(self, _controller, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Escape:
+            self.quit()
+            return True
+        return False
+
+    def save_recent(self, value):
+        self.recent_values = self.load_recent_values()
+        values = [value] + [item for item in self.recent_values if item != value]
+        self.recent_file.parent.mkdir(parents=True, exist_ok=True)
+        self.recent_file.write_text("\n".join(values[:24]) + "\n", encoding="utf-8")
+
+    def install_css(self):
+        css = b"""
+        .emoji-picker-window {
+          background: #11151b;
+          color: #edf3f8;
+        }
+        .emoji-header {
+          min-height: 36px;
+          padding: 4px 6px;
+          background: #11151b;
+        }
+        .close-button {
+          min-width: 30px;
+          min-height: 28px;
+          padding: 0;
+          border-radius: 4px;
+          color: #dce5ec;
+          background: transparent;
+          border: 0;
+          font-weight: 700;
+        }
+        .close-button:hover {
+          color: #ffffff;
+          background: #b3343f;
+        }
+        .emoji-grid-zone {
+          background: #11151b;
+        }
+        .emoji-search {
+          margin: 0 12px 6px;
+          min-height: 32px;
+          border-radius: 6px;
+        }
+        .emoji-cell {
+          min-width: 48px;
+          min-height: 44px;
+          padding: 0;
+          border-radius: 6px;
+          background: transparent;
+          border: 0;
+          font-size: 24px;
+        }
+        .emoji-cell:hover {
+          background: #26313c;
+        }
+        .emoji-cell:active {
+          background: #385363;
+        }
+        .category-bar-zone {
+          background: #151b22;
+        }
+        .category-button {
+          min-width: 38px;
+          min-height: 38px;
+          padding: 0;
+          border-radius: 6px;
+          border: 0;
+          background: transparent;
+          font-size: 19px;
+        }
+        .category-button:hover {
+          background: #26313c;
+        }
+        .selected-category {
+          background: #294653;
+          box-shadow: inset 0 -2px #74d8e8;
+        }
+        """
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def output_emoji(mode: str, emoji: str):
+    copied = False
+    typed = False
+    if mode in {"copy", "both"}:
+        copied = run_stdin(["wl-copy"], emoji)
+    if mode in {"type", "both"}:
+        time.sleep(0.08)
+        typed = run_command(["wtype", emoji])
+    if mode == "type" and not typed:
+        copied = run_stdin(["wl-copy"], emoji)
+    if (mode == "copy" and copied) or (mode == "both" and copied and not typed) or (mode == "type" and copied and not typed):
+        run_command(["notify-send", "Emoji copied", emoji])
+    if not copied and not typed:
+        run_command(["notify-send", "Emoji picker", f"Could not copy or type: {emoji}"])
+        return 1
+    return 0
+
+
+def run_stdin(command, text):
+    try:
+        subprocess.run(command, input=text.encode("utf-8"), check=True)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def run_command(command):
+    try:
+        subprocess.run(command, check=True)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--both", action="store_true")
+    parser.add_argument("--copy", action="store_true")
+    parser.add_argument("--type", action="store_true")
+    args = parser.parse_args()
+
+    mode = "both"
+    if args.copy:
+        mode = "copy"
+    if args.type:
+        mode = "type"
+
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    data_file = data_home / "emoji-picker" / "emoji.tsv"
+    recent_file = cache_home / "emoji-picker" / "recent"
+
+    if not data_file.exists():
+        run_command(["notify-send", "Emoji picker", f"Missing data file: {data_file}"])
+        return 1
+
+    app = EmojiPicker(mode, data_file, recent_file)
+    app.run([])
+    if app.selected:
+        return output_emoji(mode, app.selected)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

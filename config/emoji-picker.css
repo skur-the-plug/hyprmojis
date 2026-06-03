@@ -1,0 +1,42 @@
+window {
+  margin: 0;
+  border: 1px solid #4cc7d9;
+  border-radius: 8px;
+  background-color: #101419;
+  font-family: "Inter", "Noto Sans", sans-serif;
+  font-size: 16px;
+}
+
+#input {
+  margin: 12px 12px 8px;
+  padding: 11px 12px;
+  border: 1px solid #40505f;
+  border-radius: 6px;
+  color: #f7fbff;
+  background-color: #171d24;
+  outline: none;
+}
+
+#inner-box {
+  margin: 0 10px 12px;
+}
+
+#entry {
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: #dce5ee;
+}
+
+#entry:selected {
+  color: #061014;
+  background-color: #7de4ef;
+}
+
+#text {
+  color: inherit;
+}
+
+#scroll {
+  margin: 0;
+}
